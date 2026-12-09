@@ -46,7 +46,7 @@ def test_ags_file_missing_cpt_groups(valid_ags_no_cpt_path):
     context = AgsContext()
     with pytest.raises(
         AgsFileInvalidException,
-        match="Missing importable groups: one or more of SCPT, SCPP, GEOL required.",
+        match=r"Missing required group: SCPG\. Missing required group: SCPT\.",
     ):
         context.parse_ags(valid_ags_no_cpt_path)
 
@@ -457,7 +457,7 @@ ALL_PAIRS: tuple[CoordinateFamily, ...] = ("geographic", "national", "local")
 
 
 def _context_with_loca(*pairs: CoordinateFamily, **columns: list) -> AgsContext:
-    """Build a context with the imported holes BH01, BH02 and BH03, each with the given coordinate pairs.
+    """Build a context with the imported locations BH01, BH02 and BH03, each with the given coordinate pairs.
 
     The keyword arguments add or replace LOCA columns, one value per hole.
     """
@@ -726,7 +726,7 @@ def test_resolve_coordinates_rejects_holes_without_a_shared_pair() -> None:
     with pytest.raises(AgsFileInvalidException) as error:
         context.resolve_coordinates()
 
-    assert str(error.value).startswith("No coordinate pair can position all the imported holes.")
+    assert str(error.value).startswith("No coordinate pair can position all the imported locations.")
     assert "LOCA_LON/LOCA_LAT is missing for LOCA_IDs ['BH02']." in str(error.value)
     assert "LOCA_NATE/LOCA_NATN is missing for LOCA_IDs ['BH01']." in str(error.value)
     assert error.value.code == "invalid_coordinates"
@@ -779,7 +779,7 @@ def test_parse_ags_rejects_conflicting_crs(conflicting_crs_ags_path: str) -> Non
 
     assert error.value.code == "invalid_coordinates"
     assert "different coordinate reference systems in LOCA_GREF" in error.value.reason
-    assert "Use one coordinate pair, with one CRS and usable units" in error.value.reason
+    assert "Use the same coordinate pair and CRS for all imported locations with coordinates" in error.value.reason
 
 
 def _context_for_merge(*pairs: CoordinateFamily, loca_ids: list[str], **columns: list) -> AgsContext:

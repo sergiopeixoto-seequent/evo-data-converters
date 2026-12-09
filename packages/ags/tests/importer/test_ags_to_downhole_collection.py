@@ -722,7 +722,7 @@ class TestCoordinateColumnHandling:
             create_from_parsed_ags(coordinate_context)
 
         assert str(error.value) == (
-            "No coordinate pair can position all the imported holes. "
+            "No coordinate pair can position all the imported locations. "
             "LOCA_LON/LOCA_LAT is missing for LOCA_IDs ['EXAMPLE-1-CPT1']. "
             "LOCA_NATE/LOCA_NATN is missing for LOCA_IDs ['GEOGRAPHIC']. "
             "LOCA_LOCX/LOCA_LOCY is missing for LOCA_IDs ['EXAMPLE-1-CPT1', 'GEOGRAPHIC']."
@@ -861,7 +861,7 @@ class TestCoordinateColumnHandling:
             context.parse_ags(test_coordinate_columns_ags_path)
 
         message = str(error.value)
-        assert message.startswith("No coordinate pair can position all the imported holes.")
+        assert message.startswith("No coordinate pair can position all the imported locations.")
         assert "LOCA_LON/LOCA_LAT is missing for LOCA_IDs ['BH01', 'BH02', 'BH04']." in message
         assert "LOCA_NATE/LOCA_NATN is missing for LOCA_IDs ['BH02', 'BH03']." in message
         assert "LOCA_LOCX/LOCA_LOCY is missing for LOCA_IDs ['BH01', 'BH03']." in message

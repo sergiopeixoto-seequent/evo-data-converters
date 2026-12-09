@@ -20,15 +20,17 @@ from pyproj import CRS
 import evo.logging
 from evo.data_converters.ags.common import AgsContext, AgsFileInvalidException
 from evo.data_converters.ags.common.ags_context import (
-    COORDINATE_REFERENCE_CANDIDATES,
+    COORDINATE_COLUMNS,
     GEOGRAPHIC_UNITS,
     GEOL,
     HORN,
     LOCA,
     SCPG,
     SCPT,
+    UNSPECIFIED_CRS,
     CoordinateFamily,
     CoordinateResolution,
+    ResolvedCrs,
 )
 from evo.data_converters.ags.diagnostics import AgsCode, AgsDiagnostic
 from evo.objects.typed import (
@@ -701,7 +703,7 @@ def build_collars(
     :param loca_df: The LOCA table.
     :param scpg_df: The SCPG rows of the imported pushes, one per LOCA_ID, from select_first_pushes.
     :param tables: The measurement tables, keyed by AGS group, without the rows of the pushes that are not imported.
-    :param resolution: The coordinate pair and CRS shared by the imported holes, from resolve_coordinates.
+    :param resolution: The coordinate pair and CRS shared by the imported locations, from resolve_coordinates.
     :param units: The source units of the geometry columns, keyed by group and column.
     :param record_warning: Optional callback for problems with dropped or imported collars.
     :return: A DataFrame with a row per collar. The standard columns (hole_index, hole_id, x, y, z, final_depth) come
@@ -743,12 +745,12 @@ def build_collars(
     report_missing_crs(collars_df, family, resolution.crs, record_warning)
     loca_units = units[LOCA]
     if family == "geographic":
-        for axis, column in zip(("x", "y"), AgsContext.COORDINATE_COLUMNS_BY_FAMILY[family], strict=True):
+        for axis, column in zip(("x", "y"), COORDINATE_COLUMNS[family].pair, strict=True):
             if loca_units[column] == "rad":
                 collars_df[axis] = np.rad2deg(collars_df[axis])
         distance_unit = measured_depth_unit(units)
     else:
-        x_col, y_col = AgsContext.COORDINATE_COLUMNS_BY_FAMILY[family]
+        x_col, y_col = COORDINATE_COLUMNS[family].pair
         distance_unit = crs_unit or loca_units[x_col]
         collars_df["x"] = scale_lengths(collars_df["x"], x_col, loca_units, distance_unit)
         collars_df["y"] = scale_lengths(collars_df["y"], y_col, loca_units, distance_unit)
@@ -765,14 +767,14 @@ def build_collars(
 def report_missing_crs(
     collars: pd.DataFrame,
     family: CoordinateFamily,
-    shared_crs: int | str | None,
+    shared_crs: ResolvedCrs | None,
     warn: CollarWarning | None = None,
 ) -> None:
     """Warn for the retained collars without a reference for their coordinate pair.
 
     Unrecognised references are reported once per value by create_from_parsed_ags instead.
     """
-    column = next(ref for candidate, _, _, ref in COORDINATE_REFERENCE_CANDIDATES if candidate == family)
+    column = COORDINATE_COLUMNS[family].reference
     values = collars.get(column, pd.Series("", index=collars.index)).astype("string").fillna("").str.strip()
     missing = collars.loc[values.eq(""), "hole_id"].tolist()
     if not missing:
@@ -803,23 +805,23 @@ def measured_depth_unit(units: dict[str, dict[str, str]]) -> str:
         unit = next((group_units[column] for column in columns if column in group_units), None)
         if unit is not None:
             return unit
-    return units.get(LOCA, {}).get(AgsContext.ELEVATION_COLUMN_BY_FAMILY["geographic"], "m")
+    return units.get(LOCA, {}).get(COORDINATE_COLUMNS["geographic"].elevation, "m")
 
 
 def assign_coordinates(collars_df: pd.DataFrame, resolution: CoordinateResolution) -> str | None:
-    """Assign the x and y of the collars from the coordinate pair shared by the imported holes.
+    """Assign the x and y of the collars from the coordinate pair shared by the imported locations.
 
     :return: The linear unit of the projected CRS axes, or None for a geographic, local or missing CRS.
     """
     if resolution.crs is None:
         logger.warning("CRS is unavailable; coordinate columns cannot be verified.")
-    elif resolution.crs == "unspecified":
+    elif resolution.crs == UNSPECIFIED_CRS:
         logger.warning("CRS is local or unspecified; using local grid coordinates.")
 
     if resolution.family is None:
         collars_df["x"] = collars_df["y"] = pd.Series(np.nan, index=collars_df.index, dtype="float64")
     else:
-        x_column, y_column = AgsContext.COORDINATE_COLUMNS_BY_FAMILY[resolution.family]
+        x_column, y_column = COORDINATE_COLUMNS[resolution.family].pair
         collars_df["x"] = numeric_column(collars_df, x_column)
         collars_df["y"] = numeric_column(collars_df, y_column)
     return coordinate_axis_unit(resolution.crs)
@@ -861,8 +863,8 @@ def exclude_unlocated_collars(
 
 def expected_coordinate_columns(family: CoordinateFamily | None) -> str:
     """Describe the coordinate column pairs searched for the collars, all of them when no family was chosen."""
-    searched = [family] if family is not None else [candidate for candidate, *_ in COORDINATE_REFERENCE_CANDIDATES]
-    return " or ".join("/".join(AgsContext.COORDINATE_COLUMNS_BY_FAMILY[candidate]) for candidate in searched)
+    searched = [family] if family is not None else list(COORDINATE_COLUMNS)
+    return " or ".join("/".join(COORDINATE_COLUMNS[candidate].pair) for candidate in searched)
 
 
 def numeric_column(collars_df: pd.DataFrame, column: str) -> pd.Series:
@@ -880,7 +882,7 @@ def assign_elevations(
     record_warning: CollarWarning | None = None,
 ) -> None:
     """Assign the elevation field associated with the selected coordinate family."""
-    column = AgsContext.ELEVATION_COLUMN_BY_FAMILY[family]
+    column = COORDINATE_COLUMNS[family].elevation
     elevation = scale_lengths(numeric_column(collars_df, column), column, units, distance_unit)
 
     invalid = ~np.isfinite(elevation)
@@ -901,16 +903,16 @@ def assign_vertical_datum(collars_df: pd.DataFrame, family: CoordinateFamily) ->
     datum = datum.astype("string").str.strip()
     missing = datum.isna() | datum.eq("")
 
-    if AgsContext.ELEVATION_COLUMN_BY_FAMILY[family] == "LOCA_GL" and missing.any():
+    if COORDINATE_COLUMNS[family].elevation == "LOCA_GL" and missing.any():
         holes = collars_df.loc[missing, "hole_id"].tolist()
         logger.warning(f"LOCA_GL used without a declared vertical datum (LOCA_DATM) for holes: {holes}")
 
     collars_df["LOCA_DATM"] = datum.mask(missing, "undeclared")
 
 
-def coordinate_axis_unit(crs_definition: int | str | None) -> str | None:
+def coordinate_axis_unit(crs_definition: ResolvedCrs | None) -> str | None:
     """Return a projected CRS axis unit, rejecting unsupported or non-horizontal CRSs."""
-    if crs_definition is None or crs_definition == "unspecified":
+    if crs_definition is None or crs_definition == UNSPECIFIED_CRS:
         return None
     crs = CRS.from_user_input(crs_definition)
     if crs.is_projected:
