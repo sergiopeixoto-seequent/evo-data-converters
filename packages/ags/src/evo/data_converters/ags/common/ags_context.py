@@ -788,16 +788,16 @@ class AgsContext:
         :raises AgsFileInvalidException: when no coordinate family can position all the imported locations.
         """
         locations = self._imported_locations()
-        candidates = [self._evaluate_family(locations, family, columns) for family, columns in COORDINATE_COLUMNS.items()]
+        candidates = [
+            self._evaluate_family(locations, family, columns) for family, columns in COORDINATE_COLUMNS.items()
+        ]
         locations_with_coordinates = frozenset(
             loca_id for candidate in candidates for loca_id in candidate.covered_locations
         )
         if not locations_with_coordinates:
             return CoordinateResolution()
 
-        complete = [
-            candidate for candidate in candidates if candidate.covered_locations == locations_with_coordinates
-        ]
+        complete = [candidate for candidate in candidates if candidate.covered_locations == locations_with_coordinates]
         usable = [candidate for candidate in complete if candidate.problem is None]
         if usable:
             # min keeps the first of the candidates sharing the lowest tier
